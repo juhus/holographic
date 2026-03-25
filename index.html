@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Holographic Universe</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Inter', system-ui, sans-serif;
+        }
+
+        #container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #video-container {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 140px;
+            height: 105px;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 8px;
+            overflow: hidden;
+            background: #000;
+            z-index: 50;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.8);
+        }
+
+        #webcam-video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+        }
+
+        #ui-overlay {
+            position: absolute;
+            top: 24px;
+            left: 24px;
+            color: white;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .status-pill {
+            background: rgba(15, 23, 42, 0.8);
+            backdrop-filter: blur(12px);
+            padding: 6px 12px;
+            border-radius: 99px;
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .status-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #94a3b8;
+        }
+
+        .status-dot.active {
+            background: #22c55e;
+            box-shadow: 0 0 8px #22c55e;
+        }
+
+        #face-dot {
+            position: absolute;
+            width: 8px;
+            height: 8px;
+            background: #22c55e;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            display: none;
+            z-index: 60;
+        }
+
+        #setup-button {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 100;
+            background: #6366f1;
+            color: white;
+            padding: 16px 32px;
+            border-radius: 12px;
+            font-weight: 600;
+            font-size: 16px;
+            border: none;
+            box-shadow: 0 10px 25px -5px rgba(99, 102, 241, 0.4);
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        #setup-button:hover {
+            background: #4f46e5;
+            transform: translate(-50%, -52%);
+        }
+
+        #loading-text {
+            position: fixed;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 12px;
+            z-index: 100;
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="container">
+        <div id="ui-overlay">
+            <h1 style="font-size: 18px; font-weight: 500; margin: 0 0 8px 0; opacity: 0.9;">Holographic Universe</h1>
+            <div class="status-pill">
+                <div id="status-dot" class="status-dot"></div>
+                <span id="status-text" style="color: #94a3b8;">Initializing...</span>
+            </div>
+        </div>
+
+        <button id="setup-button">Enable Depth Tracking</button>
+        <div id="loading-text">Loading face tracking model...</div>
+
+        <div id="video-container">
+            <video id="webcam-video" autoplay playsinline muted></video>
+            <div id="face-dot"></div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/vision_bundle.mjs";
+
+        const video = document.getElementById('webcam-video');
+        const statusText = document.getElementById('status-text');
+        const statusDot = document.getElementById('status-dot');
+        const faceDot = document.getElementById('face-dot');
+        const setupBtn = document.getElementById('setup-button');
+        const loadingText = document.getElementById('loading-text');
+
+        let scene, camera, renderer;
+        let headPos = { x: 0, y: 0 };
+        let smoothedHeadPos = { x: 0, y: 0 };
+        let faceLandmarker = null;
+        let lastTimestamp = -1;
+
+        // Scene objects
+        let stars, planets = [], orbitRings = [], sun, nebulae = [];
+
+        // --- Universe Scene ---
+        function initScene() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x010208);
+
+            // Depth cage for holographic window illusion
+            const cageSize = new THREE.Mesh(new THREE.BoxGeometry(28, 20, 30));
+            const cage = new THREE.BoxHelper(cageSize, 0x0a0f1a);
+            cage.position.z = -10;
+            scene.add(cage);
+
+            // Background grid for depth
+            const grid = new THREE.GridHelper(60, 30, 0x0a0f1a, 0x060a12);
+            grid.rotation.x = Math.PI / 2;
+            grid.position.z = -25;
+            scene.add(grid);
+
+            // --- Starfield ---
+            const starCount = 3000;
+            const starGeo = new THREE.BufferGeometry();
+            const starPositions = new Float32Array(starCount * 3);
+            const starSizes = new Float32Array(starCount);
+            for (let i = 0; i < starCount; i++) {
+                starPositions[i * 3] = (Math.random() - 0.5) * 80;
+                starPositions[i * 3 + 1] = (Math.random() - 0.5) * 60;
+                starPositions[i * 3 + 2] = (Math.random() - 0.5) * 50 - 10;
+                starSizes[i] = Math.random() * 2 + 0.5;
+            }
+            starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+            starGeo.setAttribute('size', new THREE.BufferAttribute(starSizes, 1));
+            const starMat = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.15,
+                sizeAttenuation: true,
+                transparent: true,
+                opacity: 0.8
+            });
+            stars = new THREE.Points(starGeo, starMat);
+            scene.add(stars);
+
+            // --- Sun (central glowing star) ---
+            const sunGeo = new THREE.SphereGeometry(1.8, 32, 32);
+            const sunMat = new THREE.MeshBasicMaterial({ color: 0xfff4e0 });
+            sun = new THREE.Mesh(sunGeo, sunMat);
+            sun.position.set(0, 0, -10);
+            scene.add(sun);
+
+            // Sun glow
+            const glowGeo = new THREE.SphereGeometry(2.8, 32, 32);
+            const glowMat = new THREE.MeshBasicMaterial({
+                color: 0xffaa33,
+                transparent: true,
+                opacity: 0.15
+            });
+            const glow = new THREE.Mesh(glowGeo, glowMat);
+            glow.position.copy(sun.position);
+            scene.add(glow);
+
+            const glow2Geo = new THREE.SphereGeometry(4.0, 32, 32);
+            const glow2Mat = new THREE.MeshBasicMaterial({
+                color: 0xff6600,
+                transparent: true,
+                opacity: 0.06
+            });
+            const glow2 = new THREE.Mesh(glow2Geo, glow2Mat);
+            glow2.position.copy(sun.position);
+            scene.add(glow2);
+
+            // Sun light
+            const sunLight = new THREE.PointLight(0xffddaa, 2.5, 60);
+            sunLight.position.copy(sun.position);
+            scene.add(sunLight);
+
+            const ambientLight = new THREE.AmbientLight(0x223355, 0.4);
+            scene.add(ambientLight);
+
+            // --- Planets ---
+            const planetData = [
+                { radius: 0.4, color: 0x8899aa, distance: 4, speed: 0.008, tilt: 0.1, name: 'mercury' },
+                { radius: 0.7, color: 0xe8a850, distance: 6.5, speed: 0.005, tilt: 0.05, name: 'venus' },
+                { radius: 0.75, color: 0x4488cc, distance: 9, speed: 0.003, tilt: 0.15, name: 'earth' },
+                { radius: 0.5, color: 0xcc5533, distance: 12, speed: 0.002, tilt: 0.08, name: 'mars' },
+                { radius: 1.6, color: 0xddaa66, distance: 17, speed: 0.001, tilt: 0.02, hasRing: true, name: 'saturn' },
+            ];
+
+            planetData.forEach((p, i) => {
+                const geo = new THREE.SphereGeometry(p.radius, 24, 24);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: p.color,
+                    roughness: 0.7,
+                    metalness: 0.1,
+                });
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.userData = { ...p, angle: Math.random() * Math.PI * 2 };
+                scene.add(mesh);
+                planets.push(mesh);
+
+                // Ring for Saturn-type
+                if (p.hasRing) {
+                    const ringGeo = new THREE.RingGeometry(p.radius * 1.4, p.radius * 2.2, 64);
+                    const ringMat = new THREE.MeshBasicMaterial({
+                        color: 0xccaa77,
+                        side: THREE.DoubleSide,
+                        transparent: true,
+                        opacity: 0.5
+                    });
+                    const ring = new THREE.Mesh(ringGeo, ringMat);
+                    ring.rotation.x = Math.PI / 2.5;
+                    mesh.add(ring);
+                }
+
+                // Orbit ring
+                const orbitGeo = new THREE.RingGeometry(p.distance - 0.02, p.distance + 0.02, 128);
+                const orbitMat = new THREE.MeshBasicMaterial({
+                    color: 0x1a2a3a,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.3
+                });
+                const orbit = new THREE.Mesh(orbitGeo, orbitMat);
+                orbit.rotation.x = Math.PI / 2 + p.tilt;
+                orbit.position.copy(sun.position);
+                scene.add(orbit);
+                orbitRings.push(orbit);
+            });
+
+            // --- Nebula clouds ---
+            const nebulaColors = [0x4466aa, 0x8844aa, 0x44aa88];
+            for (let i = 0; i < 3; i++) {
+                const nebulaGeo = new THREE.SphereGeometry(4 + Math.random() * 3, 16, 16);
+                const nebulaMat = new THREE.MeshBasicMaterial({
+                    color: nebulaColors[i],
+                    transparent: true,
+                    opacity: 0.03,
+                    side: THREE.DoubleSide
+                });
+                const nebula = new THREE.Mesh(nebulaGeo, nebulaMat);
+                nebula.position.set(
+                    (Math.random() - 0.5) * 30,
+                    (Math.random() - 0.5) * 15,
+                    -15 + Math.random() * -10
+                );
+                nebula.scale.set(1 + Math.random(), 0.6 + Math.random() * 0.5, 1 + Math.random());
+                scene.add(nebula);
+                nebulae.push(nebula);
+            }
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.getElementById('container').appendChild(renderer.domElement);
+
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 20;
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- MediaPipe Face Tracking ---
+        async function initFaceTracking() {
+            loadingText.style.display = 'block';
+            statusText.innerText = 'Loading model...';
+
+            const vision = await FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm"
+            );
+
+            faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+                baseOptions: {
+                    modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+                    delegate: "GPU"
+                },
+                runningMode: "VIDEO",
+                numFaces: 1,
+                outputFaceBlendshapes: false,
+                outputFacialTransformationMatrixes: false
+            });
+
+            loadingText.style.display = 'none';
+            statusText.innerText = 'Model loaded';
+        }
+
+        async function startApp() {
+            setupBtn.style.display = 'none';
+            try {
+                await initFaceTracking();
+
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: 320, height: 240 }
+                });
+                video.srcObject = stream;
+                await video.play();
+
+                statusText.innerText = 'Tracking Live';
+                statusDot.classList.add('active');
+                detectFace();
+            } catch (e) {
+                console.error('Setup failed:', e);
+                statusText.innerText = 'Setup Failed';
+                loadingText.style.display = 'none';
+                setupBtn.style.display = 'block';
+            }
+        }
+
+        function detectFace() {
+            if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && faceLandmarker) {
+                const ts = performance.now();
+                if (ts !== lastTimestamp) {
+                    const results = faceLandmarker.detectForVideo(video, ts);
+                    if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+                        const nose = results.faceLandmarks[0][1]; // index 1 = nose tip
+
+                        // Update face dot on video preview
+                        faceDot.style.display = 'block';
+                        faceDot.style.left = `${(1 - nose.x) * 100}%`;
+                        faceDot.style.top = `${nose.y * 100}%`;
+
+                        // Map to -1..1 range for camera offset
+                        headPos.x = (nose.x - 0.5) * 2;
+                        headPos.y = (0.5 - nose.y) * 2;
+                    }
+                    lastTimestamp = ts;
+                }
+            }
+            requestAnimationFrame(detectFace);
+        }
+
+        // --- Animation ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = Date.now() * 0.001;
+
+            // Smooth head tracking with easing
+            const easing = 0.08;
+            smoothedHeadPos.x += (headPos.x - smoothedHeadPos.x) * easing;
+            smoothedHeadPos.y += (headPos.y - smoothedHeadPos.y) * easing;
+
+            // Asymmetric off-axis projection
+            const sensitivityX = 12;
+            const sensitivityY = 8;
+
+            camera.position.x = smoothedHeadPos.x * sensitivityX;
+            camera.position.y = smoothedHeadPos.y * sensitivityY;
+
+            camera.setViewOffset(
+                window.innerWidth, window.innerHeight,
+                -smoothedHeadPos.x * (window.innerWidth * 0.5),
+                smoothedHeadPos.y * (window.innerHeight * 0.5),
+                window.innerWidth, window.innerHeight
+            );
+
+            camera.lookAt(0, 0, -10);
+
+            // Animate planets in orbit
+            planets.forEach(planet => {
+                const d = planet.userData;
+                d.angle += d.speed;
+                planet.position.x = sun.position.x + Math.cos(d.angle) * d.distance;
+                planet.position.z = sun.position.z + Math.sin(d.angle) * d.distance;
+                planet.position.y = sun.position.y + Math.sin(d.angle) * d.distance * Math.sin(d.tilt);
+                planet.rotation.y += 0.01;
+            });
+
+            // Gentle star twinkle
+            if (stars) {
+                const positions = stars.geometry.attributes.position.array;
+                for (let i = 0; i < 30; i++) {
+                    const idx = Math.floor(Math.random() * (positions.length / 3));
+                    // Subtle z oscillation for depth twinkle
+                }
+                stars.material.opacity = 0.7 + Math.sin(time * 0.5) * 0.1;
+            }
+
+            // Nebula drift
+            nebulae.forEach((n, i) => {
+                n.rotation.z += 0.0003 * (i + 1);
+                n.material.opacity = 0.025 + Math.sin(time * 0.3 + i) * 0.01;
+            });
+
+            // Sun pulse
+            if (sun) {
+                const pulse = 1 + Math.sin(time * 2) * 0.03;
+                sun.scale.set(pulse, pulse, pulse);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // --- Init ---
+        window.onload = () => {
+            initScene();
+            animate();
+            setupBtn.addEventListener('click', startApp);
+        };
+    </script>
+</body>
+
+</html>
